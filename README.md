@@ -42,6 +42,11 @@ Base Directory specification reference:
 - <https://specifications.freedesktop.org/basedir-spec/latest/>
 - <https://xdg.pages.freedesktop.org/xdg-specs/basedir-spec/latest/>
 
+## XDG User Directories
+
+- <https://gitlab.freedesktop.org/xdg/xdg-user-dirs/>
+- <https://www.freedesktop.org/wiki/Software/xdg-user-dirs/>
+
 ## Credits
 
 - [PyXDG](https://www.freedesktop.org/wiki/Software/pyxdg/)
