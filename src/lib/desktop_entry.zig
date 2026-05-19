@@ -5,13 +5,13 @@
 const std = @import("std");
 
 // Core types
-pub const Parser = @import("Parser.zig");
-pub const DesktopFile = @import("DesktopFile.zig");
-pub const DesktopGroup = @import("DesktopGroup.zig");
-pub const DesktopEntry = @import("DesktopEntry.zig");
-pub const DesktopComment = @import("DesktopComment.zig");
-pub const ValueType = @import("ValueType.zig");
-pub const errors = @import("errors.zig");
+pub const Parser = @import("desktop_entry/Parser.zig");
+pub const DesktopFile = @import("desktop_entry/DesktopFile.zig");
+pub const DesktopGroup = @import("desktop_entry/DesktopGroup.zig");
+pub const DesktopEntry = @import("desktop_entry/DesktopEntry.zig");
+pub const DesktopComment = @import("desktop_entry/DesktopComment.zig");
+pub const ValueType = @import("desktop_entry/ValueType.zig");
+pub const errors = @import("desktop_entry/errors.zig");
 
 // Re-export common error types
 pub const ParseError = errors.ParseError;
