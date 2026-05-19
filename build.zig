@@ -30,7 +30,7 @@ pub fn build(b: *std.Build) void {
 
     docs_step.dependOn(&docs.step);
 
-    const tests_step = b.step("tests", "Run the test suite");
+    const tests_step = b.step("test", "Run the test suite");
 
     const test_suite = b.createModule(.{
         .root_source_file = b.path("tests/suite.zig"),
@@ -42,7 +42,7 @@ pub fn build(b: *std.Build) void {
     });
 
     const integration_tests = b.addTest(.{
-        .name = "integration tests",
+        .name = "Integration",
         .root_module = test_suite,
     });
 
@@ -50,7 +50,7 @@ pub fn build(b: *std.Build) void {
     tests_step.dependOn(&run_integration_tests.step);
 
     const unit_tests = b.addTest(.{
-        .name = "unit tests",
+        .name = "Unit",
         .root_module = lib_mod,
     });
 
