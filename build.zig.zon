@@ -1,6 +1,12 @@
 .{
     .name = .xdg,
     .version = "0.1.0",
+    .dependencies = .{
+        .lizzy = .{
+            .url = "https://github.com/jassielof/lizzy/archive/refs/tags/v0.1.0.tar.gz",
+            .hash = "lizzy-0.1.0-ybJjEuZZAAB3rz5I7HBZD0hneJvf2hiNNsBQnLM7hXm0",
+        },
+    },
     .specification = .{
         .desktop_entry = .{
             .version = "1.5",
