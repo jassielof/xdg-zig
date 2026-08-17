@@ -52,10 +52,10 @@ fn getAbsEnvVar(
     return val;
 }
 
-/// Return the user home directory. Checks HOME then USERPROFILE. Caller owns.
+/// Return an absolute user home directory. Checks HOME then USERPROFILE. Caller owns.
 fn getHomeDir(allocator: Allocator, env: ?*const EnvironMap) ![]u8 {
-    if (try envGet(allocator, env, "HOME")) |h| return h;
-    if (try envGet(allocator, env, "USERPROFILE")) |h| return h;
+    if (try getAbsEnvVar(allocator, env, "HOME")) |h| return h;
+    if (try getAbsEnvVar(allocator, env, "USERPROFILE")) |h| return h;
     return error.EnvironmentVariableMissing;
 }
 
@@ -69,9 +69,10 @@ fn collectAbsolutePaths(
 ) !void {
     var iter = std.mem.splitScalar(u8, list_str, fsp.delimiter);
     while (iter.next()) |entry| {
-        const trimmed = std.mem.trim(u8, entry, " \t");
-        if (trimmed.len == 0 or !fsp.isAbsolute(trimmed)) continue;
-        try out.append(allocator, try allocator.dupe(u8, trimmed));
+        // Whitespace is part of a path. Trimming it could turn an invalid
+        // relative path such as " /tmp" into a different, valid path.
+        if (entry.len == 0 or !fsp.isAbsolute(entry)) continue;
+        try out.append(allocator, try allocator.dupe(u8, entry));
     }
 }
 
@@ -120,27 +121,39 @@ pub fn xdgExecutableHome(allocator: Allocator, env: ?*const EnvironMap) ![]u8 {
     return std.mem.join(allocator, "/", &.{ home, ".local", "bin" });
 }
 
-/// Internal helper to support deterministic tests with synthetic env maps.
-fn xdgRuntimeDirWithEnv(allocator: Allocator, env: ?*const EnvironMap) !?[]u8 {
-    if (try getAbsEnvVar(allocator, env, "XDG_RUNTIME_DIR")) |v| return v;
-
-    if (builtin.os.tag == .linux) {
-        std.log.warn(
-            "XDG_RUNTIME_DIR is unset or invalid; using Linux fallback /run/user/$UID",
-            .{},
-        );
-        const fallback = try std.fmt.allocPrint(allocator, "/run/user/{d}", .{std.os.linux.getuid()});
-        return fallback;
-    }
-
-    return null;
-}
-
-/// `$XDG_RUNTIME_DIR` when set to an absolute path; otherwise null on non-Linux, or `/run/user/$UID` on Linux as a replacement directory.
+/// `$XDG_RUNTIME_DIR` when set to an absolute path; otherwise null.
+///
+/// The specification allows an application to choose a replacement directory
+/// when this variable is unavailable. Returning a guessed `/run/user/$UID`
+/// path is not a safe replacement: it may not exist and its ownership,
+/// lifetime, and permissions cannot be assumed. Callers that need a fallback
+/// must create and own one with the appropriate platform-specific guarantees.
 ///
 /// Caller must free the returned slice when non-null.
 pub fn xdgRuntimeDir(allocator: Allocator) !?[]u8 {
-    return xdgRuntimeDirWithEnv(allocator, null);
+    return xdgRuntimeDirFromEnv(allocator, null);
+}
+
+/// As `xdgRuntimeDir`, but reads from `env` when supplied.
+pub fn xdgRuntimeDirFromEnv(allocator: Allocator, env: ?*const EnvironMap) !?[]u8 {
+    return getAbsEnvVar(allocator, env, "XDG_RUNTIME_DIR");
+}
+
+/// Check the portable security requirements that can be observed for a runtime
+/// directory: it must be an absolute directory and, on POSIX targets, must not
+/// grant group or other permissions. The operating system owns the remaining
+/// lifetime and ownership guarantees of `$XDG_RUNTIME_DIR`.
+pub fn validateRuntimeDir(io: Io, path: []const u8) !void {
+    if (!fsp.isAbsolute(path)) return error.InvalidRuntimeDirectory;
+
+    const stat = try Io.Dir.cwd().statFile(io, path, .{});
+    if (stat.kind != .directory) return error.InvalidRuntimeDirectory;
+
+    if (comptime builtin.os.tag != .windows and builtin.os.tag != .wasi) {
+        if (stat.permissions.toMode() & 0o077 != 0) {
+            return error.InsecureRuntimeDirectory;
+        }
+    }
 }
 
 /// `[xdgDataHome] ++ $XDG_DATA_DIRS` (default: /usr/local/share, /usr/share).
@@ -155,9 +168,8 @@ pub fn xdgDataDirs(allocator: Allocator, env: ?*const EnvironMap) ![][]u8 {
     const dirs_val = try envGet(allocator, env, "XDG_DATA_DIRS");
     if (dirs_val) |dv| {
         defer allocator.free(dv);
-        const trimmed = std.mem.trim(u8, dv, " \t");
-        if (trimmed.len > 0) {
-            try collectAbsolutePaths(allocator, trimmed, &list);
+        if (dv.len > 0) {
+            try collectAbsolutePaths(allocator, dv, &list);
         } else {
             try list.append(allocator, try allocator.dupe(u8, "/usr/local/share"));
             try list.append(allocator, try allocator.dupe(u8, "/usr/share"));
@@ -182,9 +194,8 @@ pub fn xdgConfigDirs(allocator: Allocator, env: ?*const EnvironMap) ![][]u8 {
     const dirs_val = try envGet(allocator, env, "XDG_CONFIG_DIRS");
     if (dirs_val) |dv| {
         defer allocator.free(dv);
-        const trimmed = std.mem.trim(u8, dv, " \t");
-        if (trimmed.len > 0) {
-            try collectAbsolutePaths(allocator, trimmed, &list);
+        if (dv.len > 0) {
+            try collectAbsolutePaths(allocator, dv, &list);
         } else {
             try list.append(allocator, try allocator.dupe(u8, "/etc/xdg"));
         }
@@ -195,10 +206,25 @@ pub fn xdgConfigDirs(allocator: Allocator, env: ?*const EnvironMap) ![][]u8 {
     return list.toOwnedSlice(allocator);
 }
 
+/// Whether `resource` can safely be resolved below an XDG base directory.
+///
+/// Absolute paths and parent-directory components would escape the selected
+/// base directory and therefore are not valid XDG resource paths.
+pub fn isValidResourcePath(resource: []const u8) bool {
+    if (resource.len == 0 or fsp.isAbsolute(resource)) return false;
+
+    var components = std.mem.tokenizeAny(u8, resource, "/\\");
+    while (components.next()) |component| {
+        if (std.mem.eql(u8, component, "..")) return false;
+    }
+    return true;
+}
+
 /// Search data dirs for a relative `resource` path; return first existing match.
 ///
 /// Caller must free the returned path (when non-null).
 pub fn findDataFile(allocator: Allocator, io: Io, env: ?*const EnvironMap, resource: []const u8) !?[]u8 {
+    if (!isValidResourcePath(resource)) return error.InvalidResourcePath;
     const dirs = try xdgDataDirs(allocator, env);
     defer freeDirs(allocator, dirs);
     for (dirs) |dir| {
@@ -216,6 +242,7 @@ pub fn findDataFile(allocator: Allocator, io: Io, env: ?*const EnvironMap, resou
 ///
 /// Caller must free the returned path (when non-null).
 pub fn findConfigFile(allocator: Allocator, io: Io, env: ?*const EnvironMap, resource: []const u8) !?[]u8 {
+    if (!isValidResourcePath(resource)) return error.InvalidResourcePath;
     const dirs = try xdgConfigDirs(allocator, env);
     defer freeDirs(allocator, dirs);
     for (dirs) |dir| {
@@ -422,7 +449,7 @@ test "xdgRuntimeDir: absolute env value is honoured" {
         "/tmp/runtime-xdg";
     try env.put("XDG_RUNTIME_DIR", runtime_dir);
 
-    const got = try xdgRuntimeDirWithEnv(allocator, &env);
+    const got = try xdgRuntimeDirFromEnv(allocator, &env);
     defer if (got) |g| allocator.free(g);
     try std.testing.expect(got != null);
     try std.testing.expectEqualStrings(runtime_dir, got.?);
@@ -434,33 +461,20 @@ test "xdgRuntimeDir: relative env value is ignored" {
     defer env.deinit();
     try env.put("XDG_RUNTIME_DIR", "relative/runtime");
 
-    const got = try xdgRuntimeDirWithEnv(allocator, &env);
+    const got = try xdgRuntimeDirFromEnv(allocator, &env);
     defer if (got) |g| allocator.free(g);
 
-    if (builtin.os.tag == .linux) {
-        const expected = try std.fmt.allocPrint(allocator, "/run/user/{d}", .{std.os.linux.getuid()});
-        defer allocator.free(expected);
-        try std.testing.expect(got != null);
-        try std.testing.expectEqualStrings(expected, got.?);
-    } else {
-        try std.testing.expect(got == null);
-    }
+    try std.testing.expect(got == null);
 }
 
-test "xdgRuntimeDir: Linux fallback when unset" {
-    if (builtin.os.tag != .linux) return;
-
+test "xdgRuntimeDir: unset has no unsafe guessed fallback" {
     const allocator = std.testing.allocator;
     var env = try makeEnv(allocator);
     defer env.deinit();
 
-    const got = try xdgRuntimeDirWithEnv(allocator, &env);
+    const got = try xdgRuntimeDirFromEnv(allocator, &env);
     defer if (got) |g| allocator.free(g);
-    const expected = try std.fmt.allocPrint(allocator, "/run/user/{d}", .{std.os.linux.getuid()});
-    defer allocator.free(expected);
-
-    try std.testing.expect(got != null);
-    try std.testing.expectEqualStrings(expected, got.?);
+    try std.testing.expect(got == null);
 }
 
 test "env map: xdgDataHome is absolute" {
