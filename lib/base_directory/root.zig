@@ -477,6 +477,31 @@ test "xdgRuntimeDir: unset has no unsafe guessed fallback" {
     try std.testing.expect(got == null);
 }
 
+test "resource paths cannot escape an XDG base directory" {
+    const absolute = if (builtin.os.tag == .windows) "C:\\etc\\config.toml" else "/etc/config.toml";
+    try std.testing.expect(isValidResourcePath("app/config.toml"));
+    try std.testing.expect(isValidResourcePath("./app/config.toml"));
+    try std.testing.expect(!isValidResourcePath(""));
+    try std.testing.expect(!isValidResourcePath("../config.toml"));
+    try std.testing.expect(!isValidResourcePath("app/../../config.toml"));
+    try std.testing.expect(!isValidResourcePath(absolute));
+}
+
+test "xdgDataDirs: whitespace does not turn an invalid path into a valid one" {
+    const allocator = std.testing.allocator;
+    var env = try makeEnv(allocator);
+    defer env.deinit();
+    const valid = if (builtin.os.tag == .windows) "C:\\valid" else "/valid";
+    const value = try std.fmt.allocPrint(allocator, " /invalid{c}{s}", .{ fsp.delimiter, valid });
+    defer allocator.free(value);
+    try env.put("XDG_DATA_DIRS", value);
+
+    const dirs = try xdgDataDirs(allocator, &env);
+    defer freeDirs(allocator, dirs);
+    try std.testing.expectEqual(@as(usize, 2), dirs.len);
+    try std.testing.expectEqualStrings(valid, dirs[1]);
+}
+
 test "env map: xdgDataHome is absolute" {
     const allocator = std.testing.allocator;
     var env = try makeTestEnv(allocator);
