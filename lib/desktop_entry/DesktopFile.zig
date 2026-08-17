@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const DesktopGroup = @import("DesktopGroup.zig");
+const ValueType = @import("ValueType.zig");
 
 const DesktopFile = @This();
 
@@ -108,6 +109,70 @@ pub fn getName(self: *const DesktopFile) ?[]const u8 {
 pub fn getLocalizedName(self: *const DesktopFile, locale: ?[]const u8) ?[]const u8 {
     const de = self.getDesktopEntry() orelse return null;
     return de.getLocalizedValue("Name", locale);
+}
+
+/// Return the localized value of a standard key from `[Desktop Entry]`.
+pub fn getLocalizedValue(self: *const DesktopFile, key: []const u8, locale: ?[]const u8) ?[]const u8 {
+    const de = self.getDesktopEntry() orelse return null;
+    return de.getLocalizedValue(key, locale);
+}
+
+/// Parse a boolean standard key, returning null only if it is absent.
+pub fn getBoolean(self: *const DesktopFile, key: []const u8) !?bool {
+    const de = self.getDesktopEntry() orelse return null;
+    return try de.getBoolean(key);
+}
+
+/// Parse a list standard key, returning null only if it is absent.
+/// The returned list is owned by the caller; release it with `ValueType.freeList`.
+pub fn getList(self: *const DesktopFile, allocator: std.mem.Allocator, key: []const u8) !?[][]const u8 {
+    const de = self.getDesktopEntry() orelse return null;
+    return try de.getList(allocator, key);
+}
+
+/// Whether this entry should be displayed for the supplied desktop names.
+///
+/// `desktop_names` is the colon-separated value of `$XDG_CURRENT_DESKTOP`.
+/// `Hidden=true` always hides an entry. A matching `OnlyShowIn` wins; a
+/// matching `NotShowIn` hides it; and `OnlyShowIn` without a match hides it.
+pub fn shouldShowIn(self: *const DesktopFile, allocator: std.mem.Allocator, desktop_names: []const u8) !bool {
+    const de = self.getDesktopEntry() orelse return false;
+    if (try de.getBoolean("Hidden") orelse false) return false;
+
+    const only_show = try de.getList(allocator, "OnlyShowIn");
+    defer if (only_show) |values| ValueType.freeList(allocator, values);
+    const not_show = try de.getList(allocator, "NotShowIn");
+    defer if (not_show) |values| ValueType.freeList(allocator, values);
+
+    var desktops = std.mem.splitScalar(u8, desktop_names, ':');
+    while (desktops.next()) |desktop| {
+        if (desktop.len == 0) continue;
+        if (only_show) |values| {
+            if (contains(values, desktop)) return true;
+        }
+        if (not_show) |values| {
+            if (contains(values, desktop)) return false;
+        }
+    }
+
+    return only_show == null;
+}
+
+/// Retrieve a declared desktop action group by its identifier.
+pub fn getAction(self: *const DesktopFile, identifier: []const u8) ?*const DesktopGroup {
+    if (!@import("DesktopEntry.zig").isValidKeyName(identifier)) return null;
+    const prefix = "Desktop Action ";
+    for (self.group_order.items) |name| {
+        if (std.mem.startsWith(u8, name, prefix) and std.mem.eql(u8, name[prefix.len..], identifier)) {
+            return self.getGroup(name);
+        }
+    }
+    return null;
+}
+
+fn contains(values: []const []const u8, needle: []const u8) bool {
+    for (values) |value| if (std.mem.eql(u8, value, needle)) return true;
+    return false;
 }
 
 /// Return the raw value of the `Exec` key, or null if absent

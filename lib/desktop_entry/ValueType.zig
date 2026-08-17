@@ -17,8 +17,11 @@ pub fn parseNumeric(value: []const u8) !f64 {
 }
 
 /// Parse a semicolon-separated list.
-/// Per the spec, list values end with a trailing semicolon; empty items
-/// (produced by consecutive semicolons or a leading semicolon) are ignored.
+///
+/// Semicolons escaped as `\;` are part of the item. Whitespace is preserved:
+/// only whitespace adjacent to the `=` delimiter is ignored by the parser.
+/// A final delimiter terminates the list, while an additional delimiter
+/// represents a trailing empty item as required by the specification.
 pub fn parseList(allocator: std.mem.Allocator, value: []const u8) ![][]const u8 {
     var list: std.ArrayList([]const u8) = .empty;
     errdefer {
@@ -28,13 +31,48 @@ pub fn parseList(allocator: std.mem.Allocator, value: []const u8) ![][]const u8 
         list.deinit(allocator);
     }
 
-    var iter = std.mem.splitScalar(u8, value, ';');
-    while (iter.next()) |item| {
-        const trimmed = std.mem.trim(u8, item, " \t");
-        if (trimmed.len > 0) {
-            const item_copy = try allocator.dupe(u8, trimmed);
-            try list.append(allocator, item_copy);
+    var item: std.ArrayList(u8) = .empty;
+    defer item.deinit(allocator);
+
+    var index: usize = 0;
+    var saw_delimiter = false;
+    while (index < value.len) {
+        const byte = value[index];
+        if (byte == ';') {
+            try list.append(allocator, try allocator.dupe(u8, item.items));
+            item.clearRetainingCapacity();
+            saw_delimiter = true;
+            index += 1;
+            continue;
         }
+
+        saw_delimiter = false;
+        if (byte == '\\' and index + 1 < value.len) {
+            const escaped: u8 = switch (value[index + 1]) {
+                's' => ' ',
+                'n' => '\n',
+                't' => '\t',
+                'r' => '\r',
+                '\\' => '\\',
+                ';' => ';',
+                else => {
+                    try item.append(allocator, '\\');
+                    try item.append(allocator, value[index + 1]);
+                    index += 2;
+                    continue;
+                },
+            };
+            try item.append(allocator, escaped);
+            index += 2;
+            continue;
+        }
+
+        try item.append(allocator, byte);
+        index += 1;
+    }
+
+    if (!saw_delimiter and item.items.len > 0) {
+        try list.append(allocator, try allocator.dupe(u8, item.items));
     }
 
     return list.toOwnedSlice(allocator);
@@ -82,6 +120,24 @@ test "parseList: semicolon-separated values" {
     try std.testing.expectEqualStrings("Application", list[0]);
     try std.testing.expectEqualStrings("Utility", list[1]);
     try std.testing.expectEqualStrings("System", list[2]);
+}
+
+test "parseList: escaped semicolons and spaces are preserved" {
+    const allocator = std.testing.allocator;
+    const list = try parseList(allocator, "one\\;two;  three  ;");
+    defer freeList(allocator, list);
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    try std.testing.expectEqualStrings("one;two", list[0]);
+    try std.testing.expectEqualStrings("  three  ", list[1]);
+}
+
+test "parseList: a double terminator retains a trailing empty item" {
+    const allocator = std.testing.allocator;
+    const list = try parseList(allocator, "one;;");
+    defer freeList(allocator, list);
+    try std.testing.expectEqual(@as(usize, 2), list.len);
+    try std.testing.expectEqualStrings("one", list[0]);
+    try std.testing.expectEqualStrings("", list[1]);
 }
 
 test "parseList: trailing semicolon does not create empty entry" {

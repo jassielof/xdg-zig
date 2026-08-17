@@ -6,6 +6,7 @@
 const std = @import("std");
 const Entry = @import("DesktopEntry.zig");
 const Comment = @import("DesktopComment.zig");
+const ValueType = @import("ValueType.zig");
 
 const Group = @This();
 
@@ -105,6 +106,19 @@ pub fn getLocalizedValue(self: *const Group, key: []const u8, locale: ?[]const u
 
     if (best) |entry| return entry.value;
     return self.getValue(key);
+}
+
+/// Parse a boolean entry, returning null only when the key is absent.
+pub fn getBoolean(self: *const Group, key: []const u8) !?bool {
+    const value = self.getValue(key) orelse return null;
+    return try ValueType.parseBoolean(value);
+}
+
+/// Parse a semicolon-separated entry, returning null only when the key is absent.
+/// The returned list is owned by the caller; release it with `ValueType.freeList`.
+pub fn getList(self: *const Group, allocator: std.mem.Allocator, key: []const u8) !?[][]const u8 {
+    const value = self.getValue(key) orelse return null;
+    return try ValueType.parseList(allocator, value);
 }
 
 fn localeMatchRank(requested: []const u8, candidate: []const u8) ?u8 {

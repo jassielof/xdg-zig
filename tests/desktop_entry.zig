@@ -196,3 +196,59 @@ test "invalid: line with no equals sign" {
     const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_line_format.desktop"));
     try std.testing.expectError(de.ParseError.InvalidLine, result);
 }
+
+test "validation: standard value types, locales, and type applicability" {
+    const allocator = std.testing.allocator;
+
+    try std.testing.expectError(
+        de.ParseError.InvalidValue,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app\nTerminal=yes\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.MissingUnlocalizedKey,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nGenericName[fr]=Appli\nExec=app\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.InvalidKeyForType,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Directory\nName=Folder\nExec=app\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.InvalidKeyForType,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app\nURL=https://example.invalid\n"),
+    );
+}
+
+test "validation: visibility and actions" {
+    const allocator = std.testing.allocator;
+
+    try std.testing.expectError(
+        de.ParseError.InvalidValue,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app\nOnlyShowIn=GNOME;\nNotShowIn=GNOME;\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.MissingActionGroup,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app\nActions=New;\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.MissingActionKey,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app\nActions=New;\n[Desktop Action New]\nName=New window\n"),
+    );
+}
+
+test "accessors: locale, escaped list, and desktop visibility" {
+    const allocator = std.testing.allocator;
+    var file = try de.parseValidString(
+        allocator,
+        "[Desktop Entry]\nType=Application\nName=App\nName[fr]=Appli\nExec=app %F\nKeywords=one\\;two; three ;\nOnlyShowIn=GNOME;KDE;\n",
+    );
+    defer file.deinit();
+
+    try std.testing.expectEqualStrings("Appli", file.getLocalizedName("fr_CA").?);
+    const keywords = (try file.getList(allocator, "Keywords")).?;
+    defer de.ValueType.freeList(allocator, keywords);
+    try std.testing.expectEqual(@as(usize, 2), keywords.len);
+    try std.testing.expectEqualStrings("one;two", keywords[0]);
+    try std.testing.expectEqualStrings(" three ", keywords[1]);
+    try std.testing.expect(try file.shouldShowIn(allocator, "GNOME:Unity"));
+    try std.testing.expect(!try file.shouldShowIn(allocator, "XFCE"));
+}

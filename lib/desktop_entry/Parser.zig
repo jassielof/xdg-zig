@@ -9,6 +9,7 @@ const DesktopComment = @import("DesktopComment.zig");
 const DesktopEntry = @import("DesktopEntry.zig");
 const DesktopFile = @import("DesktopFile.zig");
 const DesktopGroup = @import("DesktopGroup.zig");
+const ValueType = @import("ValueType.zig");
 const errors = @import("errors.zig");
 
 const Parser = @This();
@@ -168,7 +169,9 @@ pub fn validate(file: *const DesktopFile) !void {
         return errors.ParseError.InvalidTypeValue;
     }
 
-    // Application requires Exec OR DBusActivatable=true
+    try validateDesktopEntryValues(file, de, type_value);
+
+    // Application requires Exec unless D-Bus activation is explicitly enabled.
     if (std.mem.eql(u8, type_value, "Application")) {
         const has_exec = de.getValue("Exec") != null;
         const dbus_val = de.getValue("DBusActivatable");
@@ -183,7 +186,194 @@ pub fn validate(file: *const DesktopFile) !void {
         if (de.getValue("URL") == null) {
             return errors.ParseError.MissingUrlForLink;
         }
+    } else if (de.getValue("URL") != null) {
+        return errors.ParseError.InvalidKeyForType;
     }
+
+    try validateActions(file, de, type_value);
+}
+
+fn validateDesktopEntryValues(file: *const DesktopFile, group: *const DesktopGroup, entry_type: []const u8) !void {
+    for (group.entries.items) |entry| {
+        if (entry.locale != null) {
+            if (!isLocalizableKey(entry.key)) return errors.ParseError.InvalidKeyForType;
+            if (group.getValue(entry.key) == null) return errors.ParseError.MissingUnlocalizedKey;
+        }
+
+        if (!isKnownDesktopEntryKey(entry.key)) continue;
+        if (!isKeyAllowedForType(entry.key, entry_type)) return errors.ParseError.InvalidKeyForType;
+
+        if (isBooleanKey(entry.key)) {
+            _ = ValueType.parseBoolean(entry.value) catch return errors.ParseError.InvalidValue;
+        }
+        if (isListKey(entry.key)) {
+            const values = ValueType.parseList(file.allocator, entry.value) catch return errors.ParseError.InvalidValue;
+            defer ValueType.freeList(file.allocator, values);
+        }
+        if (isAsciiStringKey(entry.key) and !isAsciiString(entry.value)) {
+            return errors.ParseError.InvalidValue;
+        }
+        if (std.mem.eql(u8, entry.key, "Exec") and !isValidExec(entry.value)) {
+            return errors.ParseError.InvalidExec;
+        }
+    }
+
+    try validateDesktopVisibility(file.allocator, group);
+}
+
+fn validateDesktopVisibility(allocator: std.mem.Allocator, group: *const DesktopGroup) !void {
+    const only_show = group.getValue("OnlyShowIn") orelse return;
+    const not_show = group.getValue("NotShowIn") orelse return;
+
+    const only_values = try ValueType.parseList(allocator, only_show);
+    defer ValueType.freeList(allocator, only_values);
+    const not_values = try ValueType.parseList(allocator, not_show);
+    defer ValueType.freeList(allocator, not_values);
+
+    for (only_values) |only| {
+        for (not_values) |not| {
+            if (std.mem.eql(u8, only, not)) return errors.ParseError.InvalidValue;
+        }
+    }
+}
+
+fn validateActions(file: *const DesktopFile, group: *const DesktopGroup, entry_type: []const u8) !void {
+    const actions = group.getValue("Actions") orelse return;
+    if (!std.mem.eql(u8, entry_type, "Application")) return errors.ParseError.InvalidKeyForType;
+
+    const action_names = try ValueType.parseList(file.allocator, actions);
+    defer ValueType.freeList(file.allocator, action_names);
+
+    const dbus_activatable = std.mem.eql(u8, group.getValue("DBusActivatable") orelse "false", "true");
+    for (action_names) |name| {
+        if (!DesktopEntry.isValidKeyName(name)) return errors.ParseError.InvalidValue;
+
+        const group_name = try std.fmt.allocPrint(file.allocator, "Desktop Action {s}", .{name});
+        defer file.allocator.free(group_name);
+        const action = file.getGroup(group_name) orelse return errors.ParseError.MissingActionGroup;
+
+        if (action.getValue("Name") == null) return errors.ParseError.MissingActionKey;
+        if (!dbus_activatable and action.getValue("Exec") == null) return errors.ParseError.MissingActionKey;
+
+        for (action.entries.items) |entry| {
+            if (entry.locale != null and !std.mem.eql(u8, entry.key, "Name") and !std.mem.eql(u8, entry.key, "Icon")) {
+                return errors.ParseError.InvalidKeyForType;
+            }
+            if (std.mem.eql(u8, entry.key, "Exec")) {
+                if (!isAsciiString(entry.value) or !isValidExec(entry.value)) return errors.ParseError.InvalidExec;
+            }
+        }
+    }
+}
+
+fn isKnownDesktopEntryKey(key: []const u8) bool {
+    const keys = [_][]const u8{
+        "Type",             "Version",    "Name",            "GenericName", "NoDisplay",     "Comment",        "Icon",     "Hidden",
+        "OnlyShowIn",       "NotShowIn",  "DBusActivatable", "TryExec",     "Exec",          "Path",           "Terminal", "Actions",
+        "MimeType",         "Categories", "Implements",      "Keywords",    "StartupNotify", "StartupWMClass", "URL",      "PrefersNonDefaultGPU",
+        "SingleMainWindow",
+    };
+    for (keys) |known| if (std.mem.eql(u8, key, known)) return true;
+    return false;
+}
+
+fn isLocalizableKey(key: []const u8) bool {
+    return std.mem.eql(u8, key, "Name") or
+        std.mem.eql(u8, key, "GenericName") or
+        std.mem.eql(u8, key, "Comment") or
+        std.mem.eql(u8, key, "Icon") or
+        std.mem.eql(u8, key, "Keywords");
+}
+
+fn isBooleanKey(key: []const u8) bool {
+    return std.mem.eql(u8, key, "NoDisplay") or
+        std.mem.eql(u8, key, "Hidden") or
+        std.mem.eql(u8, key, "DBusActivatable") or
+        std.mem.eql(u8, key, "Terminal") or
+        std.mem.eql(u8, key, "StartupNotify") or
+        std.mem.eql(u8, key, "PrefersNonDefaultGPU") or
+        std.mem.eql(u8, key, "SingleMainWindow");
+}
+
+fn isListKey(key: []const u8) bool {
+    return std.mem.eql(u8, key, "OnlyShowIn") or
+        std.mem.eql(u8, key, "NotShowIn") or
+        std.mem.eql(u8, key, "Actions") or
+        std.mem.eql(u8, key, "MimeType") or
+        std.mem.eql(u8, key, "Categories") or
+        std.mem.eql(u8, key, "Implements") or
+        std.mem.eql(u8, key, "Keywords");
+}
+
+fn isAsciiStringKey(key: []const u8) bool {
+    return !isLocalizableKey(key) and !isBooleanKey(key) and !isListKey(key);
+}
+
+fn isKeyAllowedForType(key: []const u8, entry_type: []const u8) bool {
+    if (std.mem.eql(u8, key, "URL")) return std.mem.eql(u8, entry_type, "Link");
+    if (std.mem.eql(u8, key, "TryExec") or
+        std.mem.eql(u8, key, "Exec") or
+        std.mem.eql(u8, key, "Path") or
+        std.mem.eql(u8, key, "Terminal") or
+        std.mem.eql(u8, key, "Actions") or
+        std.mem.eql(u8, key, "MimeType") or
+        std.mem.eql(u8, key, "Categories") or
+        std.mem.eql(u8, key, "Implements") or
+        std.mem.eql(u8, key, "Keywords") or
+        std.mem.eql(u8, key, "StartupNotify") or
+        std.mem.eql(u8, key, "StartupWMClass") or
+        std.mem.eql(u8, key, "PrefersNonDefaultGPU") or
+        std.mem.eql(u8, key, "SingleMainWindow") or
+        std.mem.eql(u8, key, "DBusActivatable"))
+    {
+        return std.mem.eql(u8, entry_type, "Application");
+    }
+    return true;
+}
+
+fn isAsciiString(value: []const u8) bool {
+    for (value) |byte| {
+        if (byte < 0x20 or byte >= 0x7f) return false;
+    }
+    return true;
+}
+
+fn isValidExec(value: []const u8) bool {
+    if (value.len == 0 or !isAsciiString(value)) return false;
+
+    var quoted = false;
+    var escaped = false;
+    var executable = true;
+    for (value) |byte| {
+        if (escaped) {
+            escaped = false;
+            continue;
+        }
+        if (byte == '\\') {
+            escaped = true;
+            continue;
+        }
+        if (byte == '"') {
+            quoted = !quoted;
+            continue;
+        }
+        if (byte == ' ' and !quoted) {
+            executable = false;
+            continue;
+        }
+        if (byte == '=' and executable) return false;
+        if (!quoted and std.mem.indexOfScalar(u8, "'<>~|&;$*?#()`", byte) != null) return false;
+    }
+    if (quoted or escaped) return false;
+
+    var index: usize = 0;
+    while (index < value.len) : (index += 1) {
+        if (value[index] != '%') continue;
+        index += 1;
+        if (index == value.len) return false;
+        if (std.mem.indexOfScalar(u8, "%fFuUickdDnNvm", value[index]) == null) return false;
+    }
+    return true;
 }
 
 /// Parse a desktop entry file from a file path.
