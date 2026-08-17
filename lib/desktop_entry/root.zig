@@ -29,6 +29,17 @@ pub fn parseString(allocator: std.mem.Allocator, content: []const u8) !DesktopFi
     return try parser.parse(content);
 }
 
+/// Parse and validate a desktop entry file from a string.
+pub fn parseValidString(allocator: std.mem.Allocator, content: []const u8) !DesktopFile {
+    var parser = Parser.init(allocator);
+    return try parser.parseAndValidate(content);
+}
+
+/// Validate a parsed desktop entry's semantic constraints.
+pub fn validate(file: *const DesktopFile) !void {
+    return Parser.validate(file);
+}
+
 test parseString {
     const allocator = std.testing.allocator;
 

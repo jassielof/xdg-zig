@@ -5,6 +5,9 @@ pub const ParseError = error{
     /// The file is not valid UTF-8
     InvalidUtf8,
 
+    /// The required [Desktop Entry] group was not the first group
+    DesktopEntryNotFirst,
+
     /// A group header is malformed
     InvalidGroupHeader,
 
@@ -23,6 +26,9 @@ pub const ParseError = error{
     /// A key name contains invalid characters
     InvalidKeyName,
 
+    /// A locale postfix is malformed
+    InvalidLocale,
+
     /// A line cannot be parsed
     InvalidLine,
 
@@ -40,4 +46,22 @@ pub const ParseError = error{
 
     /// Type=Link requires a URL key
     MissingUrlForLink,
+
+    /// A standard key has an invalid value type
+    InvalidValue,
+
+    /// A key is not valid for the entry type
+    InvalidKeyForType,
+
+    /// A localized key has no unlocalized fallback
+    MissingUnlocalizedKey,
+
+    /// A desktop action declared in Actions has no matching group
+    MissingActionGroup,
+
+    /// A desktop action is missing one of its required keys
+    MissingActionKey,
+
+    /// An Exec command line is invalid
+    InvalidExec,
 };

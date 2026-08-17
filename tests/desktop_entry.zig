@@ -139,37 +139,37 @@ test "valid: file with inline comments" {
 
 test "invalid: missing [Desktop Entry] group" {
     const allocator = std.testing.allocator;
-    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_desktop_entry.desktop"));
-    try std.testing.expectError(de.ParseError.MissingDesktopEntryGroup, result);
+    const result = de.parseValidString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_desktop_entry.desktop"));
+    try std.testing.expectError(de.ParseError.DesktopEntryNotFirst, result);
 }
 
 test "invalid: missing Name key" {
     const allocator = std.testing.allocator;
-    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_name.desktop"));
+    const result = de.parseValidString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_name.desktop"));
     try std.testing.expectError(de.ParseError.MissingRequiredKey, result);
 }
 
 test "invalid: missing Type key" {
     const allocator = std.testing.allocator;
-    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_type.desktop"));
+    const result = de.parseValidString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_type.desktop"));
     try std.testing.expectError(de.ParseError.MissingRequiredKey, result);
 }
 
 test "invalid: unrecognised Type value" {
     const allocator = std.testing.allocator;
-    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_type.desktop"));
+    const result = de.parseValidString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_type.desktop"));
     try std.testing.expectError(de.ParseError.InvalidTypeValue, result);
 }
 
 test "invalid: Application without Exec (and no DBusActivatable)" {
     const allocator = std.testing.allocator;
-    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/app_without_exec.desktop"));
+    const result = de.parseValidString(allocator, @embedFile("fixtures/desktop-entry/invalid/app_without_exec.desktop"));
     try std.testing.expectError(de.ParseError.MissingExecForApplication, result);
 }
 
 test "invalid: Link without URL" {
     const allocator = std.testing.allocator;
-    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/link_without_url.desktop"));
+    const result = de.parseValidString(allocator, @embedFile("fixtures/desktop-entry/invalid/link_without_url.desktop"));
     try std.testing.expectError(de.ParseError.MissingUrlForLink, result);
 }
 

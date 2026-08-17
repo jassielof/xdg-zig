@@ -39,18 +39,24 @@ pub fn deinit(self: *DesktopEntry, allocator: std.mem.Allocator) void {
 ///   "Name"       → { key: "Name", locale: null }
 ///   "Name[es]"   → { key: "Name", locale: "es" }
 pub fn parseKeyWithLocale(allocator: std.mem.Allocator, full_key: []const u8) !struct { key: []const u8, locale: ?[]const u8 } {
-    if (std.mem.indexOfScalar(u8, full_key, '[')) |start| {
-        if (std.mem.indexOfScalar(u8, full_key, ']')) |end| {
-            if (end > start + 1 and end == full_key.len - 1) {
-                const key = try allocator.dupe(u8, full_key[0..start]);
-                const locale = try allocator.dupe(u8, full_key[start + 1 .. end]);
-                return .{ .key = key, .locale = locale };
-            }
-        }
+    const start = std.mem.indexOfScalar(u8, full_key, '[') orelse {
+        return .{ .key = try allocator.dupe(u8, full_key), .locale = null };
+    };
+    const end = std.mem.indexOfScalarPos(u8, full_key, start + 1, ']') orelse return error.InvalidLocale;
+
+    if (start == 0 or end == start + 1 or end != full_key.len - 1) {
+        return error.InvalidLocale;
     }
 
-    const key = try allocator.dupe(u8, full_key);
-    return .{ .key = key, .locale = null };
+    const locale = full_key[start + 1 .. end];
+    if (!isValidLocale(locale)) return error.InvalidLocale;
+
+    const key = try allocator.dupe(u8, full_key[0..start]);
+    errdefer allocator.free(key);
+    return .{
+        .key = key,
+        .locale = try allocator.dupe(u8, locale),
+    };
 }
 
 /// Validate that a key name only contains allowed characters: A-Za-z0-9-
@@ -66,6 +72,47 @@ pub fn isValidKeyName(key: []const u8) bool {
     }
 
     return true;
+}
+
+/// Validate the POSIX locale syntax accepted by desktop entry postfixes.
+///
+/// A locale is `lang[_COUNTRY][.ENCODING][@MODIFIER]`; `C` is also valid.
+pub fn isValidLocale(locale: []const u8) bool {
+    if (locale.len == 0) return false;
+
+    var state: enum { language, country, encoding, modifier } = .language;
+    var segment_len: usize = 0;
+
+    for (locale) |byte| {
+        switch (byte) {
+            '_' => {
+                if (state != .language or segment_len == 0) return false;
+                state = .country;
+                segment_len = 0;
+            },
+            '.' => {
+                if ((state != .language and state != .country) or segment_len == 0) return false;
+                state = .encoding;
+                segment_len = 0;
+            },
+            '@' => {
+                if (state == .modifier or segment_len == 0) return false;
+                state = .modifier;
+                segment_len = 0;
+            },
+            else => {
+                const is_alpha = (byte >= 'A' and byte <= 'Z') or (byte >= 'a' and byte <= 'z');
+                const is_digit = byte >= '0' and byte <= '9';
+                const is_punctuation = byte == '-' and (state == .encoding or state == .modifier);
+                if (!is_alpha and !is_digit and !is_punctuation) return false;
+                if (state == .language and !is_alpha) return false;
+                if (state == .country and !is_alpha) return false;
+                segment_len += 1;
+            },
+        }
+    }
+
+    return segment_len != 0;
 }
 
 /// Unescape a value string according to the desktop entry specification.
@@ -114,10 +161,10 @@ test "isValidKeyName: valid keys" {
 
 test "isValidKeyName: invalid keys" {
     try std.testing.expect(!isValidKeyName(""));
-    try std.testing.expect(!isValidKeyName("Key Name"));  // space
-    try std.testing.expect(!isValidKeyName("Key.Dot"));   // dot
-    try std.testing.expect(!isValidKeyName("Key@"));      // symbol
-    try std.testing.expect(!isValidKeyName("Ключ"));      // non-ASCII
+    try std.testing.expect(!isValidKeyName("Key Name")); // space
+    try std.testing.expect(!isValidKeyName("Key.Dot")); // dot
+    try std.testing.expect(!isValidKeyName("Key@")); // symbol
+    try std.testing.expect(!isValidKeyName("Ключ")); // non-ASCII
 }
 
 test "parseKeyWithLocale: plain key" {

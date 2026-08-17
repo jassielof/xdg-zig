@@ -84,7 +84,117 @@ pub fn getValue(self: *const Group, key: []const u8) ?[]const u8 {
     return entry.value;
 }
 
+/// Get a localized value using the Desktop Entry locale fallback sequence.
+///
+/// The exact locale wins, then progressively less-specific locale variants,
+/// then the unlocalized key. `locale == null` selects the unlocalized value.
+pub fn getLocalizedValue(self: *const Group, key: []const u8, locale: ?[]const u8) ?[]const u8 {
+    const requested = locale orelse return self.getValue(key);
+
+    var best: ?*const Entry = null;
+    var best_rank: u8 = std.math.maxInt(u8);
+    for (self.entries.items) |*entry| {
+        if (!std.mem.eql(u8, entry.key, key)) continue;
+        const entry_locale = entry.locale orelse continue;
+        const rank = localeMatchRank(requested, entry_locale) orelse continue;
+        if (rank < best_rank) {
+            best = entry;
+            best_rank = rank;
+        }
+    }
+
+    if (best) |entry| return entry.value;
+    return self.getValue(key);
+}
+
+fn localeMatchRank(requested: []const u8, candidate: []const u8) ?u8 {
+    if (std.mem.eql(u8, requested, candidate)) return 0;
+
+    const requested_parts = splitLocale(requested);
+    const candidate_parts = splitLocale(candidate);
+    if (!std.ascii.eqlIgnoreCase(requested_parts.language, candidate_parts.language)) return null;
+
+    if (requested_parts.country) |country| {
+        if (candidate_parts.country) |candidate_country| {
+            if (std.ascii.eqlIgnoreCase(country, candidate_country)) {
+                if (requested_parts.modifier) |modifier| {
+                    if (candidate_parts.modifier) |candidate_modifier| {
+                        if (std.ascii.eqlIgnoreCase(modifier, candidate_modifier)) return 1;
+                    }
+                }
+                return 2;
+            }
+        }
+    }
+
+    if (requested_parts.modifier) |modifier| {
+        if (candidate_parts.modifier) |candidate_modifier| {
+            if (std.ascii.eqlIgnoreCase(modifier, candidate_modifier)) return 3;
+        }
+    }
+
+    if (candidate_parts.country == null and candidate_parts.modifier == null) return 4;
+    return null;
+}
+
+const LocaleParts = struct {
+    language: []const u8,
+    country: ?[]const u8,
+    modifier: ?[]const u8,
+};
+
+fn splitLocale(locale: []const u8) LocaleParts {
+    const language_end = std.mem.indexOfAny(u8, locale, "_.@") orelse locale.len;
+    var result: LocaleParts = .{
+        .language = locale[0..language_end],
+        .country = null,
+        .modifier = null,
+    };
+
+    var index = language_end;
+    if (index < locale.len and locale[index] == '_') {
+        index += 1;
+        const end = std.mem.indexOfAnyPos(u8, locale, index, ".@") orelse locale.len;
+        result.country = locale[index..end];
+        index = end;
+    }
+    if (index < locale.len and locale[index] == '.') {
+        index += 1;
+        index = (std.mem.indexOfScalarPos(u8, locale, index, '@') orelse locale.len);
+    }
+    if (index < locale.len and locale[index] == '@') {
+        result.modifier = locale[index + 1 ..];
+    }
+    return result;
+}
+
 /// Add a comment to this group
 pub fn addComment(self: *Group, allocator: std.mem.Allocator, comment: Comment) !void {
     try self.comments.append(allocator, comment);
+}
+
+test "localized value follows locale fallback" {
+    const allocator = std.testing.allocator;
+    var group = Group.init(allocator);
+    defer group.deinit(allocator);
+
+    try group.putEntry(allocator, .init(
+        try allocator.dupe(u8, "Name"),
+        try allocator.dupe(u8, "Default"),
+        null,
+    ));
+    try group.putEntry(allocator, .init(
+        try allocator.dupe(u8, "Name"),
+        try allocator.dupe(u8, "French"),
+        try allocator.dupe(u8, "fr"),
+    ));
+    try group.putEntry(allocator, .init(
+        try allocator.dupe(u8, "Name"),
+        try allocator.dupe(u8, "Canadian French"),
+        try allocator.dupe(u8, "fr_CA"),
+    ));
+
+    try std.testing.expectEqualStrings("Canadian French", group.getLocalizedValue("Name", "fr_CA.UTF-8").?);
+    try std.testing.expectEqualStrings("French", group.getLocalizedValue("Name", "fr_BE").?);
+    try std.testing.expectEqualStrings("Default", group.getLocalizedValue("Name", "de_DE").?);
 }

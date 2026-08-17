@@ -7,8 +7,17 @@ const DesktopGroup = @import("DesktopGroup.zig");
 
 const DesktopFile = @This();
 
-/// All groups in the file, keyed by group name
+/// All groups in the file, keyed by group name.
 groups: std.StringHashMap(DesktopGroup),
+
+/// Group names in source order. This is kept independently from the lookup
+/// map because hash-map iteration is not a serialization order.
+group_order: std.ArrayList([]const u8),
+
+/// Original UTF-8 source. Keeping this losslessly allows a caller to rewrite a
+/// parsed file without discarding comments, blank lines, unknown fields, or
+/// source ordering that it does not otherwise need to interpret.
+source: ?[]u8 = null,
 
 /// Allocator used for all memory allocations
 allocator: std.mem.Allocator,
@@ -17,6 +26,7 @@ allocator: std.mem.Allocator,
 pub fn init(allocator: std.mem.Allocator) DesktopFile {
     return .{
         .groups = std.StringHashMap(DesktopGroup).init(allocator),
+        .group_order = .empty,
         .allocator = allocator,
     };
 }
@@ -29,6 +39,26 @@ pub fn deinit(self: *DesktopFile) void {
         kv.value_ptr.deinit(self.allocator);
     }
     self.groups.deinit();
+
+    for (self.group_order.items) |name| self.allocator.free(name);
+    self.group_order.deinit(self.allocator);
+
+    if (self.source) |source| self.allocator.free(source);
+}
+
+/// Store an owned lossless source copy for later serialization.
+pub fn setSource(self: *DesktopFile, source: []const u8) !void {
+    std.debug.assert(self.source == null);
+    self.source = try self.allocator.dupe(u8, source);
+}
+
+/// Return an owned, byte-for-byte copy of the parsed desktop entry file.
+///
+/// This is intentionally source-preserving rather than a normalizing writer:
+/// the specification requires unsupported fields to survive rewrites.
+pub fn toOwnedString(self: *const DesktopFile, allocator: std.mem.Allocator) ![]u8 {
+    const source = self.source orelse return error.SourceUnavailable;
+    return allocator.dupe(u8, source);
 }
 
 /// Get the main [Desktop Entry] group if it exists
@@ -41,6 +71,12 @@ pub fn getDesktopEntry(self: *const DesktopFile) ?*const DesktopGroup {
 pub fn putGroup(self: *DesktopFile, group_name: []const u8, group: DesktopGroup) !void {
     const owned_name = try self.allocator.dupe(u8, group_name);
     errdefer self.allocator.free(owned_name);
+    const ordered_name = try self.allocator.dupe(u8, group_name);
+    var order_added = false;
+    errdefer if (!order_added) self.allocator.free(ordered_name);
+    try self.group_order.append(self.allocator, ordered_name);
+    order_added = true;
+    errdefer self.allocator.free(self.group_order.pop().?);
     try self.groups.put(owned_name, group);
 }
 
@@ -66,6 +102,12 @@ pub fn getType(self: *const DesktopFile) ?[]const u8 {
 pub fn getName(self: *const DesktopFile) ?[]const u8 {
     const de = self.getDesktopEntry() orelse return null;
     return de.getValue("Name");
+}
+
+/// Return the localized `Name` selected for `locale`, falling back to `Name`.
+pub fn getLocalizedName(self: *const DesktopFile, locale: ?[]const u8) ?[]const u8 {
+    const de = self.getDesktopEntry() orelse return null;
+    return de.getLocalizedValue("Name", locale);
 }
 
 /// Return the raw value of the `Exec` key, or null if absent

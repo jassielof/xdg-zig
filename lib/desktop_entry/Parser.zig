@@ -19,12 +19,22 @@ pub fn init(allocator: std.mem.Allocator) Parser {
     return .{ .allocator = allocator };
 }
 
-/// Parse a desktop entry file from a string
+/// Parse the syntax of a desktop entry file from a UTF-8 string.
+///
+/// This deliberately does not reject an otherwise readable file for semantic
+/// problems. Use `validate` or `parseAndValidate` when a conforming launcher
+/// needs to decide whether it can use an entry.
 pub fn parse(self: *Parser, content: []const u8) !DesktopFile {
+    if (!std.unicode.utf8ValidateSlice(content)) {
+        return errors.ParseError.InvalidUtf8;
+    }
+
     var file = DesktopFile.init(self.allocator);
     errdefer file.deinit();
+    try file.setSource(content);
 
     var current_group: ?*DesktopGroup = null;
+    var saw_first_group = false;
     var line_number: usize = 0;
 
     var lines = std.mem.splitScalar(u8, content, '\n');
@@ -55,6 +65,13 @@ pub fn parse(self: *Parser, content: []const u8) !DesktopFile {
             }
 
             const group_name = trimmed[1 .. trimmed.len - 1];
+
+            if (!saw_first_group) {
+                if (!std.mem.eql(u8, group_name, "Desktop Entry")) {
+                    return errors.ParseError.DesktopEntryNotFirst;
+                }
+                saw_first_group = true;
+            }
 
             // Validate group name
             if (!isValidGroupName(group_name)) {
@@ -116,15 +133,19 @@ pub fn parse(self: *Parser, content: []const u8) !DesktopFile {
         return errors.ParseError.MissingDesktopEntryGroup;
     }
 
-    // Semantic validation against the [Desktop Entry] group
-    try validateSemantics(&file);
-
     return file;
 }
 
-/// Semantic validation of the parsed [Desktop Entry] group.
-/// Called after successful syntax parsing.
-fn validateSemantics(file: *DesktopFile) !void {
+/// Parse a desktop entry and validate its required semantic constraints.
+pub fn parseAndValidate(self: *Parser, content: []const u8) !DesktopFile {
+    var file = try self.parse(content);
+    errdefer file.deinit();
+    try validate(&file);
+    return file;
+}
+
+/// Validate the required semantic constraints of a parsed desktop entry.
+pub fn validate(file: *const DesktopFile) !void {
     const de = file.getDesktopEntry().?;
 
     // Name is always required
@@ -185,7 +206,7 @@ fn isValidGroupName(name: []const u8) bool {
     if (name.len == 0) return false;
 
     for (name) |c| {
-        if (c == '[' or c == ']' or c < 0x20 or c == 0x7F) {
+        if (c == '[' or c == ']' or c < 0x20 or c == 0x7F or c > 0x7F) {
             return false;
         }
     }
@@ -241,45 +262,85 @@ test "parse: localized keys are accepted" {
     try std.testing.expectEqualStrings("App", de.getValue("Name").?);
 }
 
+test "parse: retains source and separates syntax from semantic validation" {
+    const allocator = std.testing.allocator;
+    const source = "# retained\n[Desktop Entry]\nName=App\nType=Application\n";
+    var p = Parser.init(allocator);
+    var f = try p.parse(source);
+    defer f.deinit();
+
+    const copied = try f.toOwnedString(allocator);
+    defer allocator.free(copied);
+    try std.testing.expectEqualStrings(source, copied);
+    try std.testing.expectError(errors.ParseError.MissingExecForApplication, validate(&f));
+}
+
+test "parse error: desktop entry must be the first group" {
+    const allocator = std.testing.allocator;
+    var p = Parser.init(allocator);
+    try std.testing.expectError(
+        errors.ParseError.DesktopEntryNotFirst,
+        p.parse("[Other]\nKey=Value\n[Desktop Entry]\nName=App\nType=Application\nExec=app\n"),
+    );
+}
+
+test "parse error: group names are ASCII" {
+    const allocator = std.testing.allocator;
+    var p = Parser.init(allocator);
+    try std.testing.expectError(
+        errors.ParseError.InvalidGroupName,
+        p.parse("[Desktop Entry]\nName=App\nType=Application\nExec=app\n[Grüppe]\nKey=Value\n"),
+    );
+}
+
+test "parse error: invalid UTF-8 is rejected from memory" {
+    const allocator = std.testing.allocator;
+    var p = Parser.init(allocator);
+    try std.testing.expectError(
+        errors.ParseError.InvalidUtf8,
+        p.parse("[Desktop Entry]\nName=\xff\nType=Application\nExec=app\n"),
+    );
+}
+
 test "parse error: missing [Desktop Entry] group" {
     const allocator = std.testing.allocator;
     var p = Parser.init(allocator);
     const result = p.parse("[SomeOtherGroup]\nKey=Value\n");
-    try std.testing.expectError(errors.ParseError.MissingDesktopEntryGroup, result);
+    try std.testing.expectError(errors.ParseError.DesktopEntryNotFirst, result);
 }
 
 test "parse error: missing Name key" {
     const allocator = std.testing.allocator;
     var p = Parser.init(allocator);
-    const result = p.parse("[Desktop Entry]\nType=Application\nExec=app\n");
+    const result = p.parseAndValidate("[Desktop Entry]\nType=Application\nExec=app\n");
     try std.testing.expectError(errors.ParseError.MissingRequiredKey, result);
 }
 
 test "parse error: missing Type key" {
     const allocator = std.testing.allocator;
     var p = Parser.init(allocator);
-    const result = p.parse("[Desktop Entry]\nName=App\nExec=app\n");
+    const result = p.parseAndValidate("[Desktop Entry]\nName=App\nExec=app\n");
     try std.testing.expectError(errors.ParseError.MissingRequiredKey, result);
 }
 
 test "parse error: invalid Type value" {
     const allocator = std.testing.allocator;
     var p = Parser.init(allocator);
-    const result = p.parse("[Desktop Entry]\nName=App\nType=UnknownType\nExec=app\n");
+    const result = p.parseAndValidate("[Desktop Entry]\nName=App\nType=UnknownType\nExec=app\n");
     try std.testing.expectError(errors.ParseError.InvalidTypeValue, result);
 }
 
 test "parse error: Application without Exec" {
     const allocator = std.testing.allocator;
     var p = Parser.init(allocator);
-    const result = p.parse("[Desktop Entry]\nName=App\nType=Application\n");
+    const result = p.parseAndValidate("[Desktop Entry]\nName=App\nType=Application\n");
     try std.testing.expectError(errors.ParseError.MissingExecForApplication, result);
 }
 
 test "parse error: Link without URL" {
     const allocator = std.testing.allocator;
     var p = Parser.init(allocator);
-    const result = p.parse("[Desktop Entry]\nName=MyLink\nType=Link\n");
+    const result = p.parseAndValidate("[Desktop Entry]\nName=MyLink\nType=Link\n");
     try std.testing.expectError(errors.ParseError.MissingUrlForLink, result);
 }
 
