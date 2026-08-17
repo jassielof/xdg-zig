@@ -344,7 +344,10 @@ fn isValidExec(value: []const u8) bool {
     var quoted = false;
     var escaped = false;
     var executable = true;
-    for (value) |byte| {
+    var file_code_count: u8 = 0;
+    var index: usize = 0;
+    while (index < value.len) : (index += 1) {
+        const byte = value[index];
         if (escaped) {
             escaped = false;
             continue;
@@ -362,18 +365,31 @@ fn isValidExec(value: []const u8) bool {
             continue;
         }
         if (byte == '=' and executable) return false;
+        if (byte == '%') {
+            if (quoted or index + 1 == value.len) return false;
+            const code = value[index + 1];
+            if (std.mem.indexOfScalar(u8, "%fFuUickdDnNvm", code) == null) return false;
+            if (std.mem.indexOfScalar(u8, "fFuU", code) != null) {
+                file_code_count += 1;
+                if (file_code_count > 1) return false;
+            }
+            if (std.mem.indexOfScalar(u8, "FUi", code) != null and !isStandaloneFieldCode(value, index)) {
+                return false;
+            }
+            index += 1;
+            continue;
+        }
         if (!quoted and std.mem.indexOfScalar(u8, "'<>~|&;$*?#()`", byte) != null) return false;
     }
     if (quoted or escaped) return false;
-
-    var index: usize = 0;
-    while (index < value.len) : (index += 1) {
-        if (value[index] != '%') continue;
-        index += 1;
-        if (index == value.len) return false;
-        if (std.mem.indexOfScalar(u8, "%fFuUickdDnNvm", value[index]) == null) return false;
-    }
     return true;
+}
+
+fn isStandaloneFieldCode(value: []const u8, percent_index: usize) bool {
+    const before_is_separator = percent_index == 0 or value[percent_index - 1] == ' ';
+    const after_index = percent_index + 2;
+    const after_is_separator = after_index == value.len or value[after_index] == ' ';
+    return before_is_separator and after_is_separator;
 }
 
 /// Parse a desktop entry file from a file path.

@@ -235,6 +235,27 @@ test "validation: visibility and actions" {
     );
 }
 
+test "validation: Exec field-code constraints" {
+    const allocator = std.testing.allocator;
+
+    try std.testing.expectError(
+        de.ParseError.InvalidExec,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app %q\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.InvalidExec,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app %f %U\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.InvalidExec,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app --files=%F\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.InvalidExec,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app \"%u\"\n"),
+    );
+}
+
 test "accessors: locale, escaped list, and desktop visibility" {
     const allocator = std.testing.allocator;
     var file = try de.parseValidString(
