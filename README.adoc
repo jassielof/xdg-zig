@@ -2,13 +2,12 @@
 
 [abstract]
 --
-
 The XDG specifications implemented for Zig
 --
 
 [preface]
 == About this documentation
-The library documentation is attached on the repository description -- where every namespace in the module represents a different XDG specification.
+The documentation for each module is in `lib/<module_name>/`.
 
 [bibliography]
 == References
@@ -32,4 +31,4 @@ The library documentation is attached on the repository description -- where eve
 [acknowledgments]
 == Acknowledgments and prior art
 
-The main implementation <https://www.freedesktop.org/wiki/Software/pyxdg/>.
+The main implementation is <https://www.freedesktop.org/wiki/Software/pyxdg/>.

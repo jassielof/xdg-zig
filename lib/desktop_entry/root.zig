@@ -4,18 +4,17 @@
 
 const std = @import("std");
 
-// Core types
-pub const Parser = @import("desktop_entry/Parser.zig");
-pub const DesktopFile = @import("desktop_entry/DesktopFile.zig");
-pub const DesktopGroup = @import("desktop_entry/DesktopGroup.zig");
-pub const DesktopEntry = @import("desktop_entry/DesktopEntry.zig");
-pub const DesktopComment = @import("desktop_entry/DesktopComment.zig");
-pub const ValueType = @import("desktop_entry/ValueType.zig");
-pub const errors = @import("desktop_entry/errors.zig");
-
-// Re-export common error types
+pub const DesktopComment = @import("DesktopComment.zig");
+pub const DesktopEntry = @import("DesktopEntry.zig");
+pub const DesktopFile = @import("DesktopFile.zig");
+pub const DesktopGroup = @import("DesktopGroup.zig");
+pub const errors = @import("errors.zig");
 pub const ParseError = errors.ParseError;
+pub const Parser = @import("Parser.zig");
+pub const ValueType = @import("ValueType.zig");
 
+// Core types
+// Re-export common error types
 /// Parse a desktop entry file from a file path.
 /// Convenience function that creates a parser and parses the file.
 pub fn parseFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !DesktopFile {
@@ -52,4 +51,8 @@ test parseString {
     try std.testing.expect(std.mem.eql(u8, group.entries.items[0].value, "Sample App"));
     try std.testing.expect(std.mem.eql(u8, group.entries.items[1].key, "Exec"));
     try std.testing.expect(std.mem.eql(u8, group.entries.items[1].value, "sample-app"));
+}
+
+comptime {
+    std.testing.refAllDecls(@This());
 }

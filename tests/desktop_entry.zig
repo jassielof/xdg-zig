@@ -1,54 +1,12 @@
-//! Integration tests for the XDG Desktop Entry parser.
-//! Exercises all fixture files under tests/fixtures/desktop-entry/.
+//! Conformance tests for XDG Desktop Entry.
 
 const std = @import("std");
 
-const xdg = @import("xdg");
-const de = xdg.desktop_entry;
-
-fn resolveFixturePath(allocator: std.mem.Allocator, io: std.Io, rel_path: []const u8) ![]u8 {
-    const cwd_realpath = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(cwd_realpath);
-
-    var current_dir = try allocator.dupe(u8, cwd_realpath);
-    defer allocator.free(current_dir);
-
-    while (true) {
-        const candidate = try std.fs.path.join(allocator, &.{ current_dir, rel_path });
-        if (std.Io.Dir.accessAbsolute(io, candidate, .{})) {
-            return candidate;
-        } else |err| switch (err) {
-            error.FileNotFound => allocator.free(candidate),
-            else => {
-                allocator.free(candidate);
-                return err;
-            },
-        }
-
-        const parent = std.fs.path.dirname(current_dir) orelse break;
-        if (parent.len == current_dir.len) break;
-
-        const next_dir = try allocator.dupe(u8, parent);
-        allocator.free(current_dir);
-        current_dir = next_dir;
-    }
-
-    return error.FileNotFound;
-}
-
-// Helper: parse a fixture file relative to project root, independent of cwd.
-fn parseFixture(allocator: std.mem.Allocator, rel_path: []const u8) !de.DesktopFile {
-    const io = std.testing.io;
-    const path = try resolveFixturePath(allocator, io, rel_path);
-    defer allocator.free(path);
-    return de.parseFile(allocator, io, path);
-}
-
-// ── Valid fixtures ─────────────────────────────────────────────────────────────
+const de = @import("desktop_entry");
 
 test "valid: minimal application" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/minimal.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/minimal.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -59,7 +17,7 @@ test "valid: minimal application" {
 
 test "valid: spec example (from the XDG spec)" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/spec_example.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/spec_example.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -75,7 +33,7 @@ test "valid: spec example (from the XDG spec)" {
 
 test "valid: full entry with localized keys and actions" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/full_entry.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/full_entry.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -95,7 +53,7 @@ test "valid: full entry with localized keys and actions" {
 
 test "valid: feature rich entry with locales and OnlyShowIn" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/feature_rich.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/feature_rich.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -108,7 +66,7 @@ test "valid: feature rich entry with locales and OnlyShowIn" {
 
 test "valid: link entry" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/link_entry.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/link_entry.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Link", f.getType().?);
@@ -118,7 +76,7 @@ test "valid: link entry" {
 
 test "valid: directory entry" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/directory_entry.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/directory_entry.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Directory", f.getType().?);
@@ -130,7 +88,7 @@ test "valid: directory entry" {
 
 test "valid: hidden application" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/hidden_app.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/hidden_app.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -141,7 +99,7 @@ test "valid: hidden application" {
 
 test "valid: terminal application" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/terminal_app.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/terminal_app.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -152,7 +110,7 @@ test "valid: terminal application" {
 
 test "valid: dbus-activatable application (no Exec needed)" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/dbus_app.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/dbus_app.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -165,7 +123,7 @@ test "valid: dbus-activatable application (no Exec needed)" {
 
 test "valid: file with inline comments" {
     const allocator = std.testing.allocator;
-    var f = try parseFixture(allocator, "tests/fixtures/desktop-entry/valid/with_comments.desktop");
+    var f = try de.parseString(allocator, @embedFile("fixtures/desktop-entry/valid/with_comments.desktop"));
     defer f.deinit();
 
     try std.testing.expectEqualStrings("Application", f.getType().?);
@@ -181,60 +139,60 @@ test "valid: file with inline comments" {
 
 test "invalid: missing [Desktop Entry] group" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/missing_desktop_entry.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_desktop_entry.desktop"));
     try std.testing.expectError(de.ParseError.MissingDesktopEntryGroup, result);
 }
 
 test "invalid: missing Name key" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/missing_name.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_name.desktop"));
     try std.testing.expectError(de.ParseError.MissingRequiredKey, result);
 }
 
 test "invalid: missing Type key" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/missing_type.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/missing_type.desktop"));
     try std.testing.expectError(de.ParseError.MissingRequiredKey, result);
 }
 
 test "invalid: unrecognised Type value" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/invalid_type.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_type.desktop"));
     try std.testing.expectError(de.ParseError.InvalidTypeValue, result);
 }
 
 test "invalid: Application without Exec (and no DBusActivatable)" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/app_without_exec.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/app_without_exec.desktop"));
     try std.testing.expectError(de.ParseError.MissingExecForApplication, result);
 }
 
 test "invalid: Link without URL" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/link_without_url.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/link_without_url.desktop"));
     try std.testing.expectError(de.ParseError.MissingUrlForLink, result);
 }
 
 test "invalid: duplicate group headers" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/duplicate_groups.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/duplicate_groups.desktop"));
     try std.testing.expectError(de.ParseError.DuplicateGroup, result);
 }
 
 test "invalid: malformed group header (no closing bracket)" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/invalid_group_header.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_group_header.desktop"));
     try std.testing.expectError(de.ParseError.InvalidGroupHeader, result);
 }
 
 test "invalid: key names with illegal characters" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/invalid_key_name.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_key_name.desktop"));
     try std.testing.expectError(de.ParseError.InvalidKeyName, result);
 }
 
 test "invalid: line with no equals sign" {
     const allocator = std.testing.allocator;
-    const result = parseFixture(allocator, "tests/fixtures/desktop-entry/invalid/invalid_line_format.desktop");
+    const result = de.parseString(allocator, @embedFile("fixtures/desktop-entry/invalid/invalid_line_format.desktop"));
     try std.testing.expectError(de.ParseError.InvalidLine, result);
 }
