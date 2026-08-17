@@ -378,7 +378,15 @@ fn isValidExec(value: []const u8) bool {
 
 /// Parse a desktop entry file from a file path.
 pub fn parseFile(self: *Parser, io: Io, path: []const u8) !DesktopFile {
-    const content = try Io.Dir.cwd().readFileAlloc(io, path, self.allocator, .limited(1024 * 1024));
+    return self.parseFileWithLimit(io, path, std.math.maxInt(usize));
+}
+
+/// Parse a desktop entry file while enforcing a caller-provided byte limit.
+///
+/// The Desktop Entry Specification imposes no one-megabyte limit; callers with
+/// untrusted input can opt into a smaller resource limit through this API.
+pub fn parseFileWithLimit(self: *Parser, io: Io, path: []const u8, max_bytes: usize) !DesktopFile {
+    const content = try Io.Dir.cwd().readFileAlloc(io, path, self.allocator, .limited(max_bytes));
     defer self.allocator.free(content);
 
     // Validate UTF-8

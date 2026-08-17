@@ -22,6 +22,15 @@ pub fn parseFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !De
     return try parser.parseFile(io, path);
 }
 
+/// Parse and validate a desktop entry file from a file path.
+pub fn parseValidFile(allocator: std.mem.Allocator, io: std.Io, path: []const u8) !DesktopFile {
+    var parser = Parser.init(allocator);
+    var file = try parser.parseFile(io, path);
+    errdefer file.deinit();
+    try validate(&file);
+    return file;
+}
+
 /// Parse a desktop entry file from a string
 /// Convenience function that creates a parser and parses the content
 pub fn parseString(allocator: std.mem.Allocator, content: []const u8) !DesktopFile {

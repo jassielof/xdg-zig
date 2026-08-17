@@ -252,3 +252,26 @@ test "accessors: locale, escaped list, and desktop visibility" {
     try std.testing.expect(try file.shouldShowIn(allocator, "GNOME:Unity"));
     try std.testing.expect(!try file.shouldShowIn(allocator, "XFCE"));
 }
+
+test "accessors: undeclared action groups are ignored" {
+    const allocator = std.testing.allocator;
+    var file = try de.parseValidString(
+        allocator,
+        "[Desktop Entry]\nType=Application\nName=App\nExec=app\nActions=Open;\n[Desktop Action Open]\nName=Open\nExec=app --open\n[Desktop Action Undeclared]\nName=Ignored\nExec=app --ignored\n",
+    );
+    defer file.deinit();
+
+    try std.testing.expect((try file.getAction(allocator, "Open")) != null);
+    try std.testing.expect((try file.getAction(allocator, "Undeclared")) == null);
+}
+
+test "accessors: TryExec lookup ignores a missing command" {
+    const allocator = std.testing.allocator;
+    var file = try de.parseValidString(
+        allocator,
+        "[Desktop Entry]\nType=Application\nName=App\nExec=app\nTryExec=does-not-exist-xdg-test\n",
+    );
+    defer file.deinit();
+
+    try std.testing.expect((try file.findTryExec(allocator, std.testing.io, "")) == null);
+}

@@ -3,8 +3,10 @@
 //! with key-value pairs. The most important group is [Desktop Entry].
 
 const std = @import("std");
+const builtin = @import("builtin");
 const DesktopGroup = @import("DesktopGroup.zig");
 const ValueType = @import("ValueType.zig");
+const Io = std.Io;
 
 const DesktopFile = @This();
 
@@ -159,8 +161,17 @@ pub fn shouldShowIn(self: *const DesktopFile, allocator: std.mem.Allocator, desk
 }
 
 /// Retrieve a declared desktop action group by its identifier.
-pub fn getAction(self: *const DesktopFile, identifier: []const u8) ?*const DesktopGroup {
+///
+/// Groups not listed in `Actions` must be ignored by implementations and are
+/// therefore not returned.
+pub fn getAction(self: *const DesktopFile, allocator: std.mem.Allocator, identifier: []const u8) !?*const DesktopGroup {
     if (!@import("DesktopEntry.zig").isValidKeyName(identifier)) return null;
+
+    const de = self.getDesktopEntry() orelse return null;
+    const actions = try de.getList(allocator, "Actions") orelse return null;
+    defer ValueType.freeList(allocator, actions);
+    if (!contains(actions, identifier)) return null;
+
     const prefix = "Desktop Action ";
     for (self.group_order.items) |name| {
         if (std.mem.startsWith(u8, name, prefix) and std.mem.eql(u8, name[prefix.len..], identifier)) {
@@ -168,6 +179,36 @@ pub fn getAction(self: *const DesktopFile, identifier: []const u8) ?*const Deskt
         }
     }
     return null;
+}
+
+/// Resolve the optional `TryExec` command against `path_env`.
+///
+/// A null result means the key is absent, the command could not be found, or
+/// the candidate is not executable. The result is owned by the caller.
+pub fn findTryExec(self: *const DesktopFile, allocator: std.mem.Allocator, io: Io, path_env: []const u8) !?[]u8 {
+    const de = self.getDesktopEntry() orelse return null;
+    const command = de.getValue("TryExec") orelse return null;
+    if (command.len == 0) return null;
+
+    if (std.fs.path.isAbsolute(command)) {
+        return if (isExecutable(io, command)) try allocator.dupe(u8, command) else null;
+    }
+
+    var paths = std.mem.splitScalar(u8, path_env, std.fs.path.delimiter);
+    while (paths.next()) |path| {
+        if (path.len == 0) continue;
+        const candidate = try std.mem.join(allocator, "/", &.{ path, command });
+        if (isExecutable(io, candidate)) return candidate;
+        allocator.free(candidate);
+    }
+    return null;
+}
+
+fn isExecutable(io: Io, path: []const u8) bool {
+    const stat = Io.Dir.cwd().statFile(io, path, .{}) catch return false;
+    if (stat.kind != .file) return false;
+    if (comptime builtin.os.tag == .windows) return true;
+    return stat.permissions.toMode() & 0o111 != 0;
 }
 
 fn contains(values: []const []const u8, needle: []const u8) bool {
