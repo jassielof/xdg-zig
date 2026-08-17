@@ -139,6 +139,15 @@ pub fn xdgRuntimeDirFromEnv(allocator: Allocator, env: ?*const EnvironMap) !?[]u
     return getAbsEnvVar(allocator, env, "XDG_RUNTIME_DIR");
 }
 
+/// Return `$XDG_RUNTIME_DIR` only when it passes the observable security
+/// checks in `validateRuntimeDir`. Caller owns a non-null result.
+pub fn xdgRuntimeDirValidated(allocator: Allocator, io: Io, env: ?*const EnvironMap) !?[]u8 {
+    const path = try xdgRuntimeDirFromEnv(allocator, env);
+    errdefer if (path) |value| allocator.free(value);
+    if (path) |value| try validateRuntimeDir(io, value);
+    return path;
+}
+
 /// Check the portable security requirements that can be observed for a runtime
 /// directory: it must be an absolute directory and, on POSIX targets, must not
 /// grant group or other permissions. The operating system owns the remaining
@@ -254,6 +263,48 @@ pub fn findConfigFile(allocator: Allocator, io: Io, env: ?*const EnvironMap, res
         }
     }
     return null;
+}
+
+/// Ensure a private directory exists below `$XDG_DATA_HOME` and return it.
+pub fn ensureDataPath(allocator: Allocator, io: Io, env: ?*const EnvironMap, resource: []const u8) ![]u8 {
+    const base = try xdgDataHome(allocator, env);
+    defer allocator.free(base);
+    return ensurePrivatePath(allocator, io, base, resource);
+}
+
+/// Ensure a private directory exists below `$XDG_CONFIG_HOME` and return it.
+pub fn ensureConfigPath(allocator: Allocator, io: Io, env: ?*const EnvironMap, resource: []const u8) ![]u8 {
+    const base = try xdgConfigHome(allocator, env);
+    defer allocator.free(base);
+    return ensurePrivatePath(allocator, io, base, resource);
+}
+
+/// Ensure a private directory exists below `$XDG_CACHE_HOME` and return it.
+pub fn ensureCachePath(allocator: Allocator, io: Io, env: ?*const EnvironMap, resource: []const u8) ![]u8 {
+    const base = try xdgCacheHome(allocator, env);
+    defer allocator.free(base);
+    return ensurePrivatePath(allocator, io, base, resource);
+}
+
+/// Ensure a private directory exists below `$XDG_STATE_HOME` and return it.
+pub fn ensureStatePath(allocator: Allocator, io: Io, env: ?*const EnvironMap, resource: []const u8) ![]u8 {
+    const base = try xdgStateHome(allocator, env);
+    defer allocator.free(base);
+    return ensurePrivatePath(allocator, io, base, resource);
+}
+
+fn ensurePrivatePath(allocator: Allocator, io: Io, base: []const u8, resource: []const u8) ![]u8 {
+    if (!isValidResourcePath(resource)) return error.InvalidResourcePath;
+    const path = try std.mem.join(allocator, "/", &.{ base, resource });
+    errdefer allocator.free(path);
+
+    _ = try Io.Dir.cwd().createDirPathStatus(io, path, privateDirPermissions());
+    return path;
+}
+
+fn privateDirPermissions() Io.File.Permissions {
+    if (comptime builtin.os.tag == .windows or builtin.os.tag == .wasi) return .default_dir;
+    return @enumFromInt(0o700);
 }
 
 /// Free a slice of owned path strings returned by xdgDataDirs / xdgConfigDirs.
@@ -500,6 +551,28 @@ test "xdgDataDirs: whitespace does not turn an invalid path into a valid one" {
     defer freeDirs(allocator, dirs);
     try std.testing.expectEqual(@as(usize, 2), dirs.len);
     try std.testing.expectEqualStrings(valid, dirs[1]);
+}
+
+test "ensureConfigPath creates a private resource directory" {
+    const allocator = std.testing.allocator;
+    const io = std.testing.io;
+    var sandbox = std.testing.tmpDir(.{});
+    defer sandbox.cleanup();
+
+    var root_buffer: [std.fs.max_path_bytes]u8 = undefined;
+    const root = root_buffer[0..try sandbox.dir.realPathFile(io, ".", &root_buffer)];
+
+    var env = EnvironMap.init(allocator);
+    defer env.deinit();
+    try env.put("XDG_CONFIG_HOME", root);
+
+    const path = try ensureConfigPath(allocator, io, &env, "example/settings");
+    defer allocator.free(path);
+    const stat = try Io.Dir.cwd().statFile(io, path, .{});
+    try std.testing.expectEqual(.directory, stat.kind);
+    if (comptime builtin.os.tag != .windows and builtin.os.tag != .wasi) {
+        try std.testing.expectEqual(@as(std.posix.mode_t, 0o700), stat.permissions.toMode() & 0o777);
+    }
 }
 
 test "env map: xdgDataHome is absolute" {
