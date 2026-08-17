@@ -339,11 +339,12 @@ fn isAsciiString(value: []const u8) bool {
 }
 
 fn isValidExec(value: []const u8) bool {
-    if (value.len == 0 or !isAsciiString(value)) return false;
+    if (value.len == 0 or value[0] == ' ' or !isAsciiString(value)) return false;
 
     var quoted = false;
     var escaped = false;
     var executable = true;
+    var executable_content = false;
     var file_code_count: u8 = 0;
     var index: usize = 0;
     while (index < value.len) : (index += 1) {
@@ -357,6 +358,8 @@ fn isValidExec(value: []const u8) bool {
             continue;
         }
         if (byte == '"') {
+            if (!quoted and index > 0 and value[index - 1] != ' ') return false;
+            if (quoted and index + 1 < value.len and value[index + 1] != ' ') return false;
             quoted = !quoted;
             continue;
         }
@@ -366,7 +369,7 @@ fn isValidExec(value: []const u8) bool {
         }
         if (byte == '=' and executable) return false;
         if (byte == '%') {
-            if (quoted or index + 1 == value.len) return false;
+            if (quoted or executable or index + 1 == value.len) return false;
             const code = value[index + 1];
             if (std.mem.indexOfScalar(u8, "%fFuUickdDnNvm", code) == null) return false;
             if (std.mem.indexOfScalar(u8, "fFuU", code) != null) {
@@ -379,9 +382,10 @@ fn isValidExec(value: []const u8) bool {
             index += 1;
             continue;
         }
+        if (executable) executable_content = true;
         if (!quoted and std.mem.indexOfScalar(u8, "'<>~|&;$*?#()`", byte) != null) return false;
     }
-    if (quoted or escaped) return false;
+    if (quoted or escaped or !executable_content) return false;
     return true;
 }
 

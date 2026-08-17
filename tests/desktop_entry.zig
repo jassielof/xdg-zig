@@ -254,6 +254,14 @@ test "validation: Exec field-code constraints" {
         de.ParseError.InvalidExec,
         de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app \"%u\"\n"),
     );
+    try std.testing.expectError(
+        de.ParseError.InvalidExec,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=app\"argument\"\n"),
+    );
+    try std.testing.expectError(
+        de.ParseError.InvalidExec,
+        de.parseValidString(allocator, "[Desktop Entry]\nType=Application\nName=App\nExec=%F\n"),
+    );
 }
 
 test "accessors: locale, escaped list, and desktop visibility" {
